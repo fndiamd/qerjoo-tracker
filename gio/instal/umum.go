@@ -15,7 +15,7 @@ import (
 
 const (
 	name      = "Qerjoo"
-	version   = "2.0.0"
+	version   = "2.0.1"
 	appExe    = "Qerjoo.exe"
 	removeExe = "Hapus Qerjoo.exe"
 	uninstKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\Qerjoo`
