@@ -8,7 +8,6 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
-	"time"
 
 	"golang.org/x/sys/windows/registry"
 )
@@ -48,11 +47,19 @@ func handOver() error {
 	if err != nil {
 		return err
 	}
-	tmp := filepath.Join(os.TempDir(), "hapus-qerjoo.exe")
-	if err := os.WriteFile(tmp, b, 0o700); err != nil {
+	old, _ := filepath.Glob(filepath.Join(os.TempDir(), "hapus-qerjoo*.exe"))
+	for _, p := range old {
+		os.Remove(p) // sisa penghapusan sebelumnya
+	}
+	f, err := os.CreateTemp("", "hapus-qerjoo-*.exe")
+	if err != nil {
 		return err
 	}
-	c := exec.Command(tmp, os.Args[1:]...)
+	_, err = f.Write(b)
+	if err = errors.Join(err, f.Close()); err != nil {
+		return err
+	}
+	c := exec.Command(f.Name(), os.Args[1:]...)
 	c.Dir = os.TempDir()
 	c.Env = append(os.Environ(), "QERJOO_LANJUT=1")
 	return c.Start()
@@ -65,18 +72,18 @@ func remove(dir string) error {
 		return err
 	}
 	for _, p := range []string{filepath.Join(dir, appExe), filepath.Join(dir, removeExe), link} {
-		for range 50 { // penghapus di folder aplikasi mungkin belum selesai menutup
-			if err = os.Remove(p); err == nil || errors.Is(err, fs.ErrNotExist) {
-				err = nil
-				break
+		err := retry(func() error { // penghapus di folder aplikasi mungkin belum selesai menutup
+			if err := os.Remove(p); !errors.Is(err, fs.ErrNotExist) {
+				return err
 			}
-			time.Sleep(100 * time.Millisecond)
-		}
+			return nil
+		})
 		if err != nil {
 			return err
 		}
 	}
 	os.Remove(dir)
+	refreshIcons(link)
 	for _, k := range []string{uninstKey, `Software\Classes\AppUserModelId\` + name, `Software\Classes\CLSID\` + toastGUID + `\LocalServer32`, `Software\Classes\CLSID\` + toastGUID} {
 		if err := registry.DeleteKey(registry.CURRENT_USER, k); err != nil && !errors.Is(err, fs.ErrNotExist) {
 			return err

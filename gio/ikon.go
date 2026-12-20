@@ -41,8 +41,8 @@ func main() {
 	check(rs.SetIcon(winres.ID(1), icon))
 	rs.SetManifest(winres.AppManifest{DPIAwareness: winres.DPIPerMonitorV2, ExecutionLevel: winres.AsInvoker, UseCommonControlsV6: true})
 	var v version.Info
-	v.SetFileVersion("2.0.1.0")
-	v.SetProductVersion("2.0.1.0")
+	v.SetFileVersion("2.0.2.0")
+	v.SetProductVersion("2.0.2.0")
 	for k, s := range map[string]string{"ProductName": "Qerjoo", "FileDescription": "Qerjoo", "OriginalFilename": "Qerjoo.exe"} {
 		check(v.Set(version.LangDefault, k, s))
 	}

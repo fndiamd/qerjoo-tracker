@@ -76,6 +76,7 @@ func install(dir, app string) error {
 	if err := makeLink(link, app, dir); err != nil {
 		return fmt.Errorf("pintasan menu Start: %w", err)
 	}
+	refreshIcons(app, link)
 	k, _, err := registry.CreateKey(registry.CURRENT_USER, uninstKey, registry.SET_VALUE)
 	if err != nil {
 		return err
@@ -104,7 +105,7 @@ func unpack(path string, gz []byte) (int64, error) {
 	}
 	n, err := io.Copy(f, r)
 	if err = errors.Join(err, f.Close()); err == nil {
-		err = os.Rename(tmp, path)
+		err = retry(func() error { return os.Rename(tmp, path) })
 	}
 	if err != nil {
 		os.Remove(tmp)

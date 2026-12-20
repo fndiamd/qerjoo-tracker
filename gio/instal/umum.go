@@ -15,7 +15,7 @@ import (
 
 const (
 	name      = "Qerjoo"
-	version   = "2.0.1"
+	version   = "2.0.2"
 	appExe    = "Qerjoo.exe"
 	removeExe = "Hapus Qerjoo.exe"
 	uninstKey = `Software\Microsoft\Windows\CurrentVersion\Uninstall\Qerjoo`
@@ -42,22 +42,37 @@ func shortcut() (string, error) {
 	return filepath.Join(d, name+".lnk"), err
 }
 
-// busy melaporkan apakah program sedang berjalan. Windows menolak menulis ke exe yang sedang dipakai.
-func busy(path string) bool {
+// busy mengembalikan galat bila program sedang berjalan. Windows menolak menulis ke exe yang sedang dipakai.
+func busy(path string) error {
 	f, err := os.OpenFile(path, os.O_RDWR, 0)
+	if os.IsNotExist(err) {
+		return nil
+	}
 	if err == nil {
 		f.Close()
 	}
-	return err != nil && !os.IsNotExist(err)
+	return err
+}
+
+// retry mengulang selama 3 detik, karena antivirus bisa memegang berkas baru sesaat.
+func retry(do func() error) error {
+	err := do()
+	for range 30 {
+		if err == nil {
+			break
+		}
+		time.Sleep(100 * time.Millisecond)
+		err = do()
+	}
+	return err
 }
 
 // waitClosed meminta pengguna menutup Qerjoo. Hasil false berarti dibatalkan.
 func waitClosed(path string) bool {
-	for busy(path) {
+	for retry(func() error { return busy(path) }) != nil {
 		if quiet || ask("Tutup Qerjoo dulu", "Qerjoo masih terbuka. Tutup aplikasinya, lalu tekan Coba lagi.", "Coba lagi", "Batal") != 0 {
 			return false
 		}
-		time.Sleep(300 * time.Millisecond)
 	}
 	return true
 }
@@ -114,3 +129,16 @@ func ask(title, text string, buttons ...string) int {
 }
 
 var loadIcon = windows.NewLazySystemDLL("user32.dll").NewProc("LoadImageW")
+
+var changeNotify = windows.NewLazySystemDLL("shell32.dll").NewProc("SHChangeNotify")
+
+// refreshIcons memberi tahu Windows bahwa berkas ini berubah, supaya ikon lama tidak terus dipakai.
+func refreshIcons(paths ...string) {
+	const updateItem, assocChanged, idList, pathW, flush = 0x2000, 0x8000000, 0, 5, 0x1000
+	for _, s := range paths {
+		if p, err := windows.UTF16PtrFromString(s); err == nil {
+			changeNotify.Call(updateItem, pathW|flush, uintptr(unsafe.Pointer(p)), 0)
+		}
+	}
+	changeNotify.Call(assocChanged, idList|flush, 0, 0)
+}
