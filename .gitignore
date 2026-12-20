@@ -1,0 +1,10 @@
+# Hasil build, dibuat ulang dengan gio/instal/build.sh
+build/bin/
+*.exe
+*.syso
+gio/instal/isi/
+
+# Data dan catatan aplikasi
+*.db
+*.db-*
+*.log

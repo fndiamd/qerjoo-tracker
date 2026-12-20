@@ -1,0 +1,10 @@
+{
+  "$schema": "https://wails.io/schemas/config.v2.json",
+  "name": "Qerjoo",
+  "outputfilename": "Qerjoo-web",
+  "info": {
+    "productName": "Qerjoo",
+    "productVersion": "0.1.0",
+    "comments": "Pencatat waktu kerja, project, dan tugas"
+  }
+}
