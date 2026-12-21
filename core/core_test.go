@@ -244,6 +244,79 @@ func TestUbahProjectMenjagaMilestone(t *testing.T) {
 	}
 }
 
+func TestProjectBerjalanTanpaMilestone(t *testing.T) {
+	s, _, ws := setup(t)
+	pid, err := s.SaveProject(Project{WsID: ws, Name: "Maintenance", Ongoing: true, Milestones: []Milestone{{Name: "abaikan", Weight: 5}}})
+	ok(t, err)
+	card, err := s.SaveTask(Task{Kind: "card", ProjectID: pid, Title: "Perbaiki login", Label: "bug"})
+	ok(t, err)
+	_, err = s.SaveTask(Task{Kind: "card", ProjectID: pid, Title: "X", Label: "aneh"})
+	fails(t, err, "jenis kartu")
+	st := state(t, s)
+	if p := st.Projects[0]; !p.Ongoing || len(p.Milestones) != 0 || p.Progress != 0 {
+		t.Fatalf("%+v", p)
+	}
+	if k := st.Tasks[0]; k.ID != card || k.Label != "bug" || k.WsID != ws {
+		t.Fatalf("%+v", k)
+	}
+	// Jenis kartu hanya untuk Kanban.
+	id, err := s.SaveTask(Task{WsID: ws, Kind: "todo", Title: "T", Label: "bug"})
+	ok(t, err)
+	if k := state(t, s).Tasks[1]; k.ID != id || k.Label != "" {
+		t.Fatalf("%+v", k)
+	}
+}
+
+func TestProjectMilestoneMenjadiBerjalan(t *testing.T) {
+	s, _, ws := setup(t)
+	pid, err := s.SaveProject(ten(ws))
+	ok(t, err)
+	p := state(t, s).Projects[0]
+	_, err = s.SaveTask(Task{Kind: "card", ProjectID: pid, MilestoneID: p.Milestones[0].ID, Title: "K"})
+	ok(t, err)
+	p.Ongoing = true
+	_, err = s.SaveProject(p)
+	ok(t, err)
+	st := state(t, s)
+	if q := st.Projects[0]; !q.Ongoing || len(q.Milestones) != 0 {
+		t.Fatalf("%+v", q)
+	}
+	if len(st.Tasks) != 1 || st.Tasks[0].MilestoneID != 0 {
+		t.Fatalf("kartu harus tetap ada tanpa milestone: %+v", st.Tasks)
+	}
+	// Kembali memakai milestone.
+	p = ten(ws)
+	p.ID = pid
+	_, err = s.SaveProject(p)
+	ok(t, err)
+	if q := state(t, s).Projects[0]; q.Ongoing || len(q.Milestones) != 10 {
+		t.Fatalf("%+v", q)
+	}
+}
+
+func TestDataLamaDitambahKolom(t *testing.T) {
+	dir := t.TempDir()
+	path := filepath.Join(dir, "lama.db")
+	c := &clock{}
+	c.set("2026-12-23 09:00")
+	s, err := Open(path, c.now)
+	ok(t, err)
+	// Tiru data sebelum project berjalan dan jenis kartu ada.
+	_, err = s.db.Exec(`ALTER TABLE projects DROP COLUMN ongoing; ALTER TABLE tasks DROP COLUMN label;`)
+	ok(t, err)
+	ok(t, Close(s))
+	s, err = Open(path, c.now)
+	ok(t, err)
+	defer Close(s)
+	ws, err := s.SaveWorkspace(Workspace{Name: "A"})
+	ok(t, err)
+	_, err = s.SaveProject(Project{WsID: ws, Name: "M", Ongoing: true})
+	ok(t, err)
+	if p := state(t, s).Projects[0]; !p.Ongoing {
+		t.Fatalf("%+v", p)
+	}
+}
+
 func TestHapusTugasMenjagaJam(t *testing.T) {
 	s, c, ws := setup(t)
 	id, err := s.SaveTask(Task{WsID: ws, Kind: "todo", Title: "A"})

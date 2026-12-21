@@ -87,12 +87,18 @@ func (u *ui) projects() []W {
 		if len(u.openWs()) == 0 {
 			return []W{u.head("Project", ""), u.empty("Belum ada project", "Tambah workspace dulu, lalu buat project di dalamnya.", u.btn("firstWs", "Tambah workspace pertama", bPrimary, u.newWs))}
 		}
-		return []W{u.head("Project", ""), u.empty("Belum ada project", "Buat project, lalu pecah menjadi milestone. Persentasenya naik setiap satu milestone selesai.", u.btn("newProject", "Buat project pertama", bPrimary, u.newProject))}
+		return []W{u.head("Project", ""), u.empty("Belum ada project", "Buat project, lalu pecah menjadi milestone. Persentasenya naik setiap satu milestone selesai. Untuk maintenance rutin, pilih project berjalan tanpa milestone.", u.btn("newProject", "Buat project pertama", bPrimary, u.newProject))}
 	}
 	var rows []W
 	for i := range list {
 		p := &list[i]
 		open := func() error { u.open("project", p.ID); return nil }
+		big, mid := fmt.Sprintf("%d%%", p.Progress), vs(8, u.segBar(p.Milestones, false, false), u.text(tSmall, cMuted, fmt.Sprintf("%d dari %d milestone selesai", doneCount(p), len(p.Milestones))))
+		if p.Ongoing {
+			n, done := u.cardCount(p.ID)
+			big = strconv.Itoa(n)
+			mid = vs(2, u.text(tBold, cText, "Project berjalan"), u.text(tSmall, cMuted, fmt.Sprintf("%d kartu belum selesai, %d selesai", n, done)))
+		}
 		rows = append(rows, u.press("project/"+itoa(p.ID), p.Name, open, func(h bool) W {
 			s := skin{cSurface, cBorder, 1, 10}
 			if h {
@@ -100,13 +106,73 @@ func (u *ui) projects() []W {
 			}
 			return box(s, layout.UniformInset(16), full(line(24,
 				flex(.28, vs(2, u.text(tHead, cText, p.Name), u.cut(tSmall, cMuted, u.ws(p.WsID).Name))),
-				fix(wide(72, u.right(tTitle, cPrimary, fmt.Sprintf("%d%%", p.Progress)))),
-				flex(.52, vs(8, u.segBar(p.Milestones, false, false), u.text(tSmall, cMuted, fmt.Sprintf("%d dari %d milestone selesai", doneCount(p), len(p.Milestones))))),
+				fix(wide(72, u.right(tTitle, cPrimary, big))),
+				flex(.52, mid),
 				fix(wide(150, vs(2, u.text(tBold, cText, dur(p.Sec)+" tercatat"), u.text(tSmall, cMuted, dueOf(p.Due))))))))
 		}))
 	}
 	return []W{u.head("Project", "", u.btn("newProject", "Buat project", bPrimary, u.newProject)), vs(8, rows...),
-		u.text(tSmall, cMuted, "Persentase dihitung dari bobot milestone yang sudah selesai.")}
+		u.text(tSmall, cMuted, "Persentase dihitung dari bobot milestone yang sudah selesai. Project berjalan menampilkan jumlah kartu yang belum selesai.")}
+}
+
+// cardCount menghitung kartu Kanban satu project: yang belum dan yang sudah selesai.
+func (u *ui) cardCount(project int64) (open, done int) {
+	for _, t := range u.st.Tasks {
+		if t.Kind == "card" && t.ProjectID == project {
+			if t.Stage == "done" {
+				done++
+			} else {
+				open++
+			}
+		}
+	}
+	return
+}
+
+// ongoingPage adalah halaman project berjalan: kartu yang belum selesai dan yang baru selesai.
+func (u *ui) ongoingPage(p *core.Project, head W) []W {
+	var open, done []core.Task
+	for _, t := range u.st.Tasks {
+		if t.Kind != "card" || t.ProjectID != p.ID {
+			continue
+		}
+		if t.Stage == "done" {
+			done = append(done, t)
+		} else {
+			open = append(open, t)
+		}
+	}
+	at := func(t core.Task) int { return slices.IndexFunc(stages, func(s stage) bool { return s.key == t.Stage }) }
+	sort.SliceStable(open, func(i, j int) bool { return at(open[i]) > at(open[j]) })
+	sort.SliceStable(done, func(i, j int) bool { return done[i].DoneAt > done[j].DoneAt })
+	done = done[:min(len(done), 10)]
+	add := func() error { return u.taskDialog(core.Task{Kind: "card", ProjectID: p.ID}, true) }
+	out := []W{head, hero(line(16,
+		grow(u.big(strconv.Itoa(len(open)), "kartu belum selesai. Fitur, perbaikan bug, dan permintaan lain dicatat sebagai kartu.", true)),
+		fix(vs(0, u.text(tBold, cWhite, dueOf(p.Due)), u.text(tBody, cOnPrimary, dur(p.Sec)+" tercatat")))))}
+	if len(open)+len(done) == 0 {
+		return append(out, u.empty("Belum ada kartu", "Tambahkan pekerjaan yang masuk sebagai kartu. Timer mencatat waktu ke kartu yang sedang Anda kerjakan.", u.btn("pFirstCard", "Tambah kartu pertama", bPrimary, add)))
+	}
+	rows := func(list []core.Task, when string) []W {
+		var ws []W
+		for _, t := range list {
+			ws = append(ws, u.taskRow(t, rowOpt{time: u.spent(t), start: true, meta: join(stages[at(t)].label, labelName(t.Label), dueText(t.Due))}))
+		}
+		if len(ws) == 0 {
+			ws = []W{u.text(tBody, cMuted, when)}
+		}
+		return ws
+	}
+	return append(out, hs(32, layout.Start,
+		grow(u.section("Belum selesai", strconv.Itoa(len(open)), rows(open, "Semua kartu sudah selesai.")...)),
+		grow(u.section("Baru selesai", "", rows(done, "Belum ada kartu yang selesai.")...))))
+}
+
+func dueText(v string) string {
+	if v == "" {
+		return ""
+	}
+	return "tenggat " + dmy(v)
 }
 
 func (u *ui) openCards(ms int64) int {
@@ -123,6 +189,13 @@ func (u *ui) projectPage() []W {
 	p := u.project(u.view.id)
 	if p == nil {
 		return []W{u.head("Project", ""), u.empty("Project tidak ditemukan", "Project ini mungkin sudah diarsipkan.", u.btn("allProjects", "Semua project", bPrimary, u.goTo("projects")))}
+	}
+	edit := func() error { u.openForm(p); return nil }
+	board := func() error { u.board = p.ID; u.open("kanban", 0); return nil }
+	if p.Ongoing {
+		add := func() error { return u.taskDialog(core.Task{Kind: "card", ProjectID: p.ID}, true) }
+		return u.ongoingPage(p, u.head(p.Name, u.ws(p.WsID).Name+", project berjalan", u.btn("allProjects", "Semua project", bText, u.goTo("projects")),
+			u.btn("editProject", "Ubah project", bAlt, edit), u.btn("openKanban", "Buka Kanban", bAlt, board), u.btn("pCard", "Tambah kartu", bPrimary, add)))
 	}
 	var rows []W
 	cur := true
@@ -146,8 +219,6 @@ func (u *ui) projectPage() []W {
 			fix(u.text(tBold, cMuted, dur(m.Sec))))))
 	}
 	half := (len(rows) + 1) / 2
-	edit := func() error { u.openForm(p); return nil }
-	board := func() error { u.board = p.ID; u.open("kanban", 0); return nil }
 	return []W{
 		u.head(p.Name, u.ws(p.WsID).Name, u.btn("allProjects", "Semua project", bText, u.goTo("projects")), u.btn("editProject", "Ubah project", bAlt, edit), u.btn("openKanban", "Buka Kanban", bAlt, board)),
 		hero(vs(16, line(16, grow(u.big(fmt.Sprintf("%d%%", p.Progress), fmt.Sprintf("%d dari %d milestone selesai", doneCount(p), len(p.Milestones)), true)),
@@ -239,8 +310,12 @@ func (u *ui) reshape(f func()) func() error {
 func (u *ui) projectForm() []W {
 	f := u.form
 	n := len(f.Milestones)
-	save := func() error {
-		u.readForm()
+	// Milestone yang sudah tersimpan akan hilang bila project diubah menjadi berjalan.
+	lost := 0
+	if old := u.project(f.ID); old != nil && f.Ongoing {
+		lost = len(old.Milestones)
+	}
+	store := func() error {
 		id, err := u.svc.SaveProject(*f)
 		if err != nil {
 			u.fErr = errText(err)
@@ -249,6 +324,13 @@ func (u *ui) projectForm() []W {
 		}
 		u.open("project", id)
 		return nil
+	}
+	save := func() error {
+		u.readForm()
+		if lost > 0 {
+			return u.confirm("Jadikan project berjalan?", fmt.Sprintf("%d milestone dan status selesainya akan dihapus. Kartu tetap ada di Kanban tanpa milestone, dan jam yang tercatat tidak berubah.", lost), "Hapus milestone", store)
+		}
+		return store()
 	}
 	cancel := func() error {
 		if f.ID != 0 {
@@ -307,10 +389,29 @@ func (u *ui) projectForm() []W {
 	even := u.reshape(func() { u.resize(n) })
 	rows = append(rows, line(8, fix(u.btn("pf/add", "Tambah milestone", bText, add)), fix(u.btn("pf/even", "Bagi rata bobot", bText, even)), grow(blank),
 		fix(u.text(tBold, cText, "Total bobot")), fix(u.text(tBold, total, fmt.Sprintf("%d%%", sum)))))
-	left := vs(16, u.input(field{key: "pf/name", label: "Nama project", hint: "Contoh: Project A", enter: save}), wsPick,
-		u.date("pf/due", "Target selesai (opsional)", f.Due, false, func(v string) { f.Due = v }),
-		u.chips("pf/count", "Jumlah milestone", []opt{{3, "3"}, {5, "5"}, {8, "8"}, {10, "10"}}, int64(n), func(v int64) { u.reshape(func() { u.resize(int(v)) })() }),
-		u.text(tSmall, cMuted, "Mengganti jumlah akan membagi bobot rata. Besarkan bobot untuk milestone yang lebih berat."), archive)
+	withMs := u.reshape(func() {
+		f.Ongoing = false
+		if len(f.Milestones) == 0 {
+			u.resize(10)
+		}
+	})
+	kind := u.labeled("Jenis project", vs(8,
+		u.choice("pf/kind/ms", "Dengan milestone", "Persentase naik setiap milestone selesai.", !f.Ongoing, withMs),
+		u.choice("pf/kind/run", "Project berjalan", "Tanpa milestone, untuk maintenance rutin. Fitur dan bug masuk ke Kanban.", f.Ongoing, u.reshape(func() { f.Ongoing = true }))))
+	left := vs(16, u.input(field{key: "pf/name", label: "Nama project", hint: "Contoh: Project A", enter: save}), wsPick, kind,
+		u.date("pf/due", "Target selesai (opsional)", f.Due, false, func(v string) { f.Due = v }))
+	if f.Ongoing {
+		info := "Project berjalan tidak punya milestone dan persentase. Setiap fitur baru, perbaikan bug, atau permintaan lain dicatat sebagai kartu di Kanban, dengan jenisnya masing-masing."
+		rows = []W{panel(vs(8, u.text(tHead, cText, "Tanpa milestone"), u.text(tBody, cMuted, info)))}
+		if lost > 0 {
+			rows = append(rows, u.text(tBold, cWarn, fmt.Sprintf("%d milestone project ini akan dihapus saat disimpan. Kartunya tetap ada.", lost)))
+		}
+		left = vs(16, left, archive)
+	} else {
+		left = vs(16, left,
+			u.chips("pf/count", "Jumlah milestone", []opt{{3, "3"}, {5, "5"}, {8, "8"}, {10, "10"}}, int64(n), func(v int64) { u.reshape(func() { u.resize(int(v)) })() }),
+			u.text(tSmall, cMuted, "Mengganti jumlah akan membagi bobot rata. Besarkan bobot untuk milestone yang lebih berat."), archive)
+	}
 	return []W{
 		vs(16, u.head(title, "", u.btn("pf/cancel", "Batal", bText, cancel), u.btn("pf/save", name, bPrimary, save)), bad),
 		func(gtx C) D {
@@ -404,6 +505,18 @@ func (u *ui) card(p *core.Project, t core.Task, col, stride int) W {
 	var ms W
 	if i := slices.IndexFunc(p.Milestones, func(m core.Milestone) bool { return m.ID == t.MilestoneID }); i >= 0 {
 		ms = u.cut(tSmall, cMuted, fmt.Sprintf("Milestone %d: %s", i+1, p.Milestones[i].Name))
+	}
+	if name := labelName(t.Label); name != "" {
+		fg := map[string]color.NRGBA{"feature": cPrimary, "bug": cWarn}[t.Label]
+		if fg == (color.NRGBA{}) {
+			fg = cText
+		}
+		tag := box(skin{bg: cSunken, r: 4}, inset(2, 6, 2, 6), u.cut(tSmall, fg, name))
+		if ms == nil {
+			ms = hug(tag)
+		} else {
+			ms = line(8, fix(tag), grow(ms))
+		}
 	}
 	look := func(h bool) W {
 		s := skin{cSurface, cBorder, 1, 6}

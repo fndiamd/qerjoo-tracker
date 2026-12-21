@@ -98,8 +98,8 @@ func (s *Service) sessionTimes(session, limit int64) ([]TaskTime, error) {
 func (s *Service) tasks(limit int64) ([]Task, error) {
 	out, err := collect(s.db, func(r *sql.Rows, k *Task) error {
 		k.Steps = []Step{}
-		return r.Scan(&k.ID, &k.WsID, &k.Kind, &k.ProjectID, &k.MilestoneID, &k.Title, &k.Stage, &k.EstMin, &k.Due, &k.Requester, &k.CreatedAt, &k.DoneAt, &k.Sec)
-	}, `SELECT t.id,ws_id,kind,COALESCE(project_id,0),COALESCE(milestone_id,0),title,stage,est_min,due,requester,created_at,COALESCE(done_at,0),
+		return r.Scan(&k.ID, &k.WsID, &k.Kind, &k.ProjectID, &k.MilestoneID, &k.Title, &k.Label, &k.Stage, &k.EstMin, &k.Due, &k.Requester, &k.CreatedAt, &k.DoneAt, &k.Sec)
+	}, `SELECT t.id,ws_id,kind,COALESCE(project_id,0),COALESCE(milestone_id,0),title,label,stage,est_min,due,requester,created_at,COALESCE(done_at,0),
 		COALESCE((SELECT sum(max(0,COALESCE(e.end,?)-e.start)) FROM entries e WHERE e.task_id=t.id),0) FROM tasks t ORDER BY t.id`, limit)
 	if err != nil {
 		return nil, err
@@ -128,8 +128,8 @@ func (s *Service) tasks(limit int64) ([]Task, error) {
 func (s *Service) projects(tasks []Task) ([]Project, error) {
 	out, err := collect(s.db, func(r *sql.Rows, p *Project) error {
 		p.Milestones = []Milestone{}
-		return r.Scan(&p.ID, &p.WsID, &p.Name, &p.Due)
-	}, `SELECT p.id,p.ws_id,p.name,p.due FROM projects p JOIN workspaces w ON w.id=p.ws_id WHERE p.archived=0 AND w.archived=0 ORDER BY p.id`)
+		return r.Scan(&p.ID, &p.WsID, &p.Name, &p.Due, &p.Ongoing)
+	}, `SELECT p.id,p.ws_id,p.name,p.due,p.ongoing FROM projects p JOIN workspaces w ON w.id=p.ws_id WHERE p.archived=0 AND w.archived=0 ORDER BY p.id`)
 	if err != nil {
 		return nil, err
 	}

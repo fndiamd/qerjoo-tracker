@@ -400,6 +400,73 @@ func TestAlurLengkap(t *testing.T) {
 	r.shot("33-rekap")
 }
 
+// Project berjalan: tanpa milestone, kartu dengan jenis, dan project milestone yang diubah menjadi berjalan.
+func TestProjectBerjalan(t *testing.T) {
+	r := newRig(t, 1280, 840)
+	u := r.u
+	ws, err := r.svc.SaveWorkspace(core.Workspace{Name: "Klien A", DefaultMin: 180})
+	r.must(err)
+	r.must(u.reload())
+	u.open("projects", 0)
+	r.settle()
+	r.click("Buat project pertama")
+	r.fill("pf/name", "Maintenance Web")
+	r.click("Project berjalan")
+	r.want(u.form.Ongoing, "pilihan project berjalan tidak aktif")
+	r.shot("60-form-berjalan")
+	r.click("Simpan project")
+	r.want(u.view.name == "project" && len(u.st.Projects) == 1 && u.st.Projects[0].Ongoing && len(u.st.Projects[0].Milestones) == 0, "project berjalan tidak tersimpan: %s", u.fErr)
+	r.shot("61-project-berjalan-kosong")
+
+	r.click("Tambah kartu pertama")
+	_, hasMs := r.find("d/ms")
+	r.want(!hasMs, "project berjalan tidak boleh menampilkan pilihan milestone")
+	r.fill("d/title", "Perbaiki login gagal")
+	r.click("d/label", "Bug")
+	r.shot("62-kartu-bug")
+	r.click("Simpan kartu")
+	card := r.taskBy("Perbaiki login gagal")
+	r.want(card.Label == "bug" && card.MilestoneID == 0 && card.WsID == ws, "kartu: %+v", card)
+	r.click("Tambah kartu")
+	r.fill("d/title", "Ekspor laporan ke Excel")
+	r.click("d/label", "Fitur", "Simpan kartu")
+	r.want(r.taskBy("Ekspor laporan ke Excel").Label == "feature", "jenis fitur tidak tersimpan")
+	r.must(r.svc.SetStage(card.ID, "done"))
+	r.must(u.reload())
+	r.settle()
+	r.shot("63-project-berjalan")
+	r.click("Buka Kanban")
+	r.shot("64-kanban-berjalan")
+	u.open("projects", 0)
+	r.settle()
+	r.shot("65-daftar-project")
+
+	// Project dengan milestone diubah menjadi berjalan: milestone hilang setelah dikonfirmasi, kartu tetap.
+	p := core.Project{WsID: ws, Name: "Aplikasi Lama"}
+	for range 5 {
+		p.Milestones = append(p.Milestones, core.Milestone{Name: "Tahap", Weight: 20})
+	}
+	pid, err := r.svc.SaveProject(p)
+	r.must(err)
+	r.must(u.reload())
+	_, err = r.svc.SaveTask(core.Task{Kind: "card", ProjectID: pid, MilestoneID: u.project(pid).Milestones[0].ID, Title: "Kartu lama"})
+	r.must(err)
+	r.must(u.reload())
+	u.open("project", pid)
+	r.settle()
+	r.click("Ubah project", "Project berjalan")
+	r.shot("66-ubah-jadi-berjalan")
+	r.click("Simpan perubahan")
+	r.want(u.dlg != nil && len(u.project(pid).Milestones) == 5, "harus minta konfirmasi dulu")
+	r.click("Hapus milestone")
+	q := u.project(pid)
+	r.want(q != nil && q.Ongoing && len(q.Milestones) == 0 && u.view.name == "project", "project: %+v", q)
+	r.want(r.taskBy("Kartu lama").MilestoneID == 0, "kartu lama harus tetap ada tanpa milestone")
+	// Kembali ke milestone: form menyiapkan 10 milestone.
+	r.click("Ubah project", "Dengan milestone")
+	r.want(!u.form.Ongoing && len(u.form.Milestones) == 10, "form milestone: %+v", u.form)
+}
+
 // Semua tombol harus bisa dicapai dengan Tab dan dijalankan dengan keyboard.
 func TestKeyboard(t *testing.T) {
 	r := newRig(t, 1024, 680)

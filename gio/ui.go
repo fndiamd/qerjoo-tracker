@@ -721,7 +721,7 @@ func (u *ui) meta(t core.Task) string {
 	if x := u.project(t.ProjectID); x != nil {
 		p = x.Name
 	}
-	return join(kinds[t.Kind], p, when(t.Requester != "", "diminta "+t.Requester))
+	return join(kinds[t.Kind], p, labelName(t.Label), when(t.Requester != "", "diminta "+t.Requester))
 }
 
 type rowOpt struct {

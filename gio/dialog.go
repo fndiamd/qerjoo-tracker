@@ -3,6 +3,7 @@ package main
 import (
 	"fmt"
 	"image"
+	"slices"
 	"strings"
 
 	"qerjoo/core"
@@ -330,6 +331,33 @@ type stage struct{ key, label string }
 var stages = []stage{{"plan", "Rencana"}, {"doing", "Dikerjakan"}, {"review", "Ditinjau"}, {"done", "Selesai"}}
 var simple = []stage{{"plan", "Belum mulai"}, {"doing", "Dikerjakan"}, {"done", "Selesai"}}
 
+// labels adalah jenis kartu Kanban, urut seperti core.Labels, dengan "tanpa jenis" di depan.
+var labels = []stage{{"", "Tanpa jenis"}, {"feature", "Fitur"}, {"bug", "Bug"}, {"improve", "Peningkatan"}, {"other", "Lainnya"}}
+
+func labelName(key string) string {
+	if key == "" {
+		return ""
+	}
+	for _, l := range labels {
+		if l.key == key {
+			return l.label
+		}
+	}
+	return ""
+}
+
+func labelOpts() []opt {
+	out := make([]opt, len(labels))
+	for i, l := range labels {
+		out[i] = opt{int64(i), l.label}
+	}
+	return out
+}
+
+func labelAt(key string) int64 {
+	return int64(max(0, slices.IndexFunc(labels, func(l stage) bool { return l.key == key })))
+}
+
 func (u *ui) msOpts(project int64) []opt {
 	out := []opt{{0, "Tanpa milestone"}}
 	if p := u.project(project); p != nil {
@@ -370,7 +398,7 @@ func (u *ui) taskDialog(t core.Task, isNew bool) error {
 			at, was = int64(i), int64(i)
 		}
 	}
-	project, ms, due := t.ProjectID, t.MilestoneID, t.Due
+	project, ms, due, label := t.ProjectID, t.MilestoneID, t.Due, labelAt(t.Label)
 	if isNew {
 		title = "Tambah kartu"
 		if p := u.project(project); p != nil {
@@ -390,7 +418,7 @@ func (u *ui) taskDialog(t core.Task, isNew bool) error {
 		if err != nil {
 			return err
 		}
-		id, err := u.svc.SaveTask(core.Task{ID: t.ID, WsID: t.WsID, Kind: t.Kind, ProjectID: project, MilestoneID: ms, Title: u.val("d/title"), EstMin: est, Due: due, Requester: u.val("d/req")})
+		id, err := u.svc.SaveTask(core.Task{ID: t.ID, WsID: t.WsID, Kind: t.Kind, ProjectID: project, MilestoneID: ms, Title: u.val("d/title"), Label: labels[label].key, EstMin: est, Due: due, Requester: u.val("d/req")})
 		if err != nil {
 			return err
 		}
@@ -417,13 +445,17 @@ func (u *ui) taskDialog(t core.Task, isNew bool) error {
 	u.show(&dialog{body: func() []W {
 		out := []W{u.dlgHead(title, ""), u.input(field{key: "d/title", label: "Judul", hint: "Apa yang perlu dikerjakan?", enter: save})}
 		if card {
-			out = append(out, hs(8, layout.Start,
-				grow(u.pick("d/project", "Project", projects, project, func(v int64) {
-					if v != project {
-						project, ms = v, 0
-					}
-				})),
-				grow(u.pick("d/ms", "Milestone", u.msOpts(project), ms, func(v int64) { ms = v }))))
+			cells := []cell{grow(u.pick("d/project", "Project", projects, project, func(v int64) {
+				if v != project {
+					project, ms = v, 0
+				}
+			}))}
+			// Project berjalan tidak punya milestone.
+			if p := u.project(project); p == nil || !p.Ongoing {
+				cells = append(cells, grow(u.pick("d/ms", "Milestone", u.msOpts(project), ms, func(v int64) { ms = v })))
+			}
+			cells = append(cells, grow(u.pick("d/label", "Jenis", labelOpts(), label, func(v int64) { label = v })))
+			out = append(out, hs(8, layout.Start, cells...))
 		}
 		cells := []cell{grow(u.input(field{key: "d/est", label: "Estimasi (jam)", hint: "Contoh: 2", only: "0123456789,.", enter: save})),
 			grow(u.date("d/due", "Tenggat", due, false, func(v string) { due = v }))}

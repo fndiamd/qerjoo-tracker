@@ -6,6 +6,7 @@ Aplikasi desktop Windows untuk mencatat jam kerja per workspace, lengkap dengan 
 
 - **Clock-in dengan durasi.** Pilih lama bekerja atau jam selesai. Aplikasi mengingatkan sebelum waktunya habis, lalu terkunci sampai Anda clock-out atau menambah jam.
 - **Project dengan milestone.** Persentase naik hanya saat milestone ditandai selesai, sesuai bobotnya.
+- **Project berjalan.** Tanpa milestone, untuk maintenance rutin. Fitur baru, bug, dan permintaan lain masuk ke Kanban sebagai kartu berjenis.
 - **Kanban, to-do, dan adhoc.** Waktu tiap tugas tercatat selama sesi berjalan.
 - **Rekap mingguan dan bulanan** per workspace.
 - **Timer mini** yang tetap terlihat di atas jendela lain.

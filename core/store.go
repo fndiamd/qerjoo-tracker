@@ -8,6 +8,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"time"
@@ -61,11 +62,35 @@ func Open(path string, now func() time.Time) (*Service, error) {
 		return nil, err
 	}
 	db.SetMaxOpenConns(1)
-	if _, err := db.Exec(schema); err != nil {
+	if err := migrate(db); err != nil {
 		db.Close()
 		return nil, fmt.Errorf("data tidak bisa dibuka: %w", err)
 	}
 	return &Service{db: db, now: now}, nil
+}
+
+// columns ditambahkan ke data lama; data baru langsung memilikinya.
+var columns = []struct{ table, name, def string }{
+	{"projects", "ongoing", "INTEGER NOT NULL DEFAULT 0"},
+	{"tasks", "label", "TEXT NOT NULL DEFAULT ''"},
+}
+
+func migrate(db *sql.DB) error {
+	if _, err := db.Exec(schema); err != nil {
+		return err
+	}
+	for _, c := range columns {
+		var n int
+		if err := db.QueryRow(`SELECT count(*) FROM pragma_table_info(?) WHERE name=?`, c.table, c.name).Scan(&n); err != nil {
+			return err
+		}
+		if n == 0 {
+			if _, err := db.Exec(`ALTER TABLE ` + c.table + ` ADD COLUMN ` + c.name + ` ` + c.def); err != nil {
+				return err
+			}
+		}
+	}
+	return nil
 }
 
 // Close menutup data saat aplikasi berhenti.
@@ -209,6 +234,7 @@ type Project struct {
 	WsID       int64       `json:"wsId"`
 	Name       string      `json:"name"`
 	Due        string      `json:"due"`
+	Ongoing    bool        `json:"ongoing"` // project berjalan: tanpa milestone, misalnya maintenance rutin
 	Milestones []Milestone `json:"milestones"`
 	Progress   int         `json:"progress"`
 	Sec        int64       `json:"sec"`
@@ -236,7 +262,10 @@ func (s *Service) SaveProject(p Project) (int64, error) {
 	if err := validDate(p.Due); err != nil {
 		return 0, err
 	}
-	if len(p.Milestones) == 0 {
+	if p.Ongoing {
+		// Milestone lama ikut terhapus; kartunya tetap ada, tanpa milestone.
+		p.Milestones = nil
+	} else if len(p.Milestones) == 0 {
 		return 0, errors.New("tambahkan minimal satu milestone")
 	}
 	total := 0
@@ -253,13 +282,13 @@ func (s *Service) SaveProject(p Project) (int64, error) {
 		}
 		total += m.Weight
 	}
-	if total != 100 {
+	if !p.Ongoing && total != 100 {
 		return 0, fmt.Errorf("total bobot harus 100%%, sekarang %d%%", total)
 	}
 	id := p.ID
 	err = s.tx(func(t *sql.Tx) error {
 		if id == 0 {
-			r, err := t.Exec(`INSERT INTO projects(ws_id,name,due) VALUES(?,?,?)`, p.WsID, name, p.Due)
+			r, err := t.Exec(`INSERT INTO projects(ws_id,name,due,ongoing) VALUES(?,?,?,?)`, p.WsID, name, p.Due, p.Ongoing)
 			if err != nil {
 				return err
 			}
@@ -267,7 +296,7 @@ func (s *Service) SaveProject(p Project) (int64, error) {
 				return err
 			}
 		} else {
-			r, err := t.Exec(`UPDATE projects SET name=?,due=? WHERE id=? AND ws_id=?`, name, p.Due, id, p.WsID)
+			r, err := t.Exec(`UPDATE projects SET name=?,due=?,ongoing=? WHERE id=? AND ws_id=?`, name, p.Due, p.Ongoing, id, p.WsID)
 			if err != nil {
 				return err
 			}
@@ -295,6 +324,10 @@ func (s *Service) SaveProject(p Project) (int64, error) {
 				}
 			}
 			keep = append(keep, m.ID)
+		}
+		if len(keep) == 1 {
+			_, err := t.Exec(`DELETE FROM milestones WHERE project_id=?`, id)
+			return err
 		}
 		_, err := t.Exec(`DELETE FROM milestones WHERE project_id=? AND id NOT IN (?`+strings.Repeat(",?", len(keep)-2)+`)`, keep...)
 		return err
@@ -335,6 +368,7 @@ type Task struct {
 	ProjectID   int64  `json:"projectId"`
 	MilestoneID int64  `json:"milestoneId"`
 	Title       string `json:"title"`
+	Label       string `json:"label"` // jenis kartu, lihat Labels
 	Stage       string `json:"stage"`
 	EstMin      int    `json:"estMin"`
 	Due         string `json:"due"`
@@ -346,6 +380,9 @@ type Task struct {
 }
 
 var stages = map[string]bool{"plan": true, "doing": true, "review": true, "done": true}
+
+// Labels adalah jenis kartu Kanban yang boleh dipilih. Kosong berarti tanpa jenis.
+var Labels = []string{"feature", "bug", "improve", "other"}
 
 func (s *Service) SaveTask(k Task) (int64, error) {
 	var id int64
@@ -367,6 +404,9 @@ func (s *Service) saveTask(t *sql.Tx, k Task) (int64, error) {
 	if k.EstMin < 0 {
 		return 0, errors.New("estimasi tidak boleh negatif")
 	}
+	if k.Label != "" && !slices.Contains(Labels, k.Label) {
+		return 0, errors.New("jenis kartu tidak dikenal")
+	}
 	switch k.Kind {
 	case "card":
 		if err := t.QueryRow(`SELECT ws_id FROM projects WHERE id=?`, k.ProjectID).Scan(&k.WsID); err != nil {
@@ -382,7 +422,7 @@ func (s *Service) saveTask(t *sql.Tx, k Task) (int64, error) {
 			}
 		}
 	case "todo", "adhoc":
-		k.ProjectID, k.MilestoneID = 0, 0
+		k.ProjectID, k.MilestoneID, k.Label = 0, 0, ""
 		if k.WsID == 0 {
 			return 0, errors.New("pilih workspace dulu")
 		}
@@ -390,8 +430,8 @@ func (s *Service) saveTask(t *sql.Tx, k Task) (int64, error) {
 		return 0, errors.New("jenis tugas tidak dikenal")
 	}
 	if k.ID != 0 {
-		r, err := t.Exec(`UPDATE tasks SET title=?,project_id=?,milestone_id=?,est_min=?,due=?,requester=? WHERE id=? AND kind=? AND ws_id=?`,
-			title, null(k.ProjectID), null(k.MilestoneID), k.EstMin, k.Due, strings.TrimSpace(k.Requester), k.ID, k.Kind, k.WsID)
+		r, err := t.Exec(`UPDATE tasks SET title=?,label=?,project_id=?,milestone_id=?,est_min=?,due=?,requester=? WHERE id=? AND kind=? AND ws_id=?`,
+			title, k.Label, null(k.ProjectID), null(k.MilestoneID), k.EstMin, k.Due, strings.TrimSpace(k.Requester), k.ID, k.Kind, k.WsID)
 		if err != nil {
 			return 0, err
 		}
@@ -400,8 +440,8 @@ func (s *Service) saveTask(t *sql.Tx, k Task) (int64, error) {
 		}
 		return k.ID, nil
 	}
-	r, err := t.Exec(`INSERT INTO tasks(ws_id,kind,project_id,milestone_id,title,est_min,due,requester,created_at) VALUES(?,?,?,?,?,?,?,?,?)`,
-		k.WsID, k.Kind, null(k.ProjectID), null(k.MilestoneID), title, k.EstMin, k.Due, strings.TrimSpace(k.Requester), s.now().Unix())
+	r, err := t.Exec(`INSERT INTO tasks(ws_id,kind,project_id,milestone_id,title,label,est_min,due,requester,created_at) VALUES(?,?,?,?,?,?,?,?,?,?)`,
+		k.WsID, k.Kind, null(k.ProjectID), null(k.MilestoneID), title, k.Label, k.EstMin, k.Due, strings.TrimSpace(k.Requester), s.now().Unix())
 	if err != nil {
 		return 0, err
 	}
